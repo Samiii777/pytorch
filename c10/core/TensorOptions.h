@@ -134,7 +134,7 @@ DispatchKey computeDispatchKey(
     std::optional<Device> device);
 
 struct C10_API TensorOptions {
-  TensorOptions() noexcept {}
+  TensorOptions() noexcept = default;
 
   /// Constructs a `TensorOptions` object with the given layout.
   /* implicit */ TensorOptions(Layout layout) : TensorOptions() {
