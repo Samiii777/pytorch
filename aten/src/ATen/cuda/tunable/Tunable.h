@@ -188,6 +188,9 @@ class TORCH_CUDA_CPP_API TuningContext {
     void SetMaxTuningIterations(int max_iter);
     int GetMaxTuningIterations() const;
 
+    void SetMaxTuningTotalDurationMs(int max_duration_ms);
+    int GetMaxTuningTotalDurationMs() const;
+
     void SetMaxWarmupDurationMs(int max_duration_ms);
     int GetMaxWarmupDurationMs() const;
 
@@ -233,6 +236,7 @@ class TORCH_CUDA_CPP_API TuningContext {
     bool numerics_check_enable_;
     int max_tuning_duration_ms_;
     int max_tuning_iterations_;
+    int max_tuning_total_duration_ms_;
     int max_warmup_duration_ms_;
     int max_warmup_iterations_;
     bool icache_flush_;

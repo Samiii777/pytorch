@@ -481,6 +481,7 @@ TuningContext::TuningContext() :
     numerics_check_enable_{false},
     max_tuning_duration_ms_{30},
     max_tuning_iterations_{100},
+    max_tuning_total_duration_ms_{0},
     max_warmup_duration_ms_{0},
     max_warmup_iterations_{0},
     icache_flush_{true},
@@ -654,6 +655,19 @@ int TuningContext::GetMaxTuningIterations() const {
     return val < 0 ? 0 : val;
   }
   return max_tuning_iterations_;
+}
+
+void TuningContext::SetMaxTuningTotalDurationMs(int max_duration_ms) {
+  max_tuning_total_duration_ms_ = max_duration_ms < 0 ? 0 : max_duration_ms;
+}
+
+int TuningContext::GetMaxTuningTotalDurationMs() const {
+  static const auto env = c10::utils::get_env("PYTORCH_TUNABLEOP_MAX_TUNING_TOTAL_DURATION_MS");
+  if (env.has_value()) {
+    int val = stoi(env.value());
+    return val < 0 ? 0 : val;
+  }
+  return max_tuning_total_duration_ms_;
 }
 
 void TuningContext::SetMaxWarmupDurationMs(int max_duration_ms) {

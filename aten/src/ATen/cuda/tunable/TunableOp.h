@@ -22,6 +22,7 @@
 #include <unordered_map>
 #include <vector>
 #include <deque>
+#include <chrono>
 
 namespace at::cuda::tunable {
 
@@ -264,7 +265,29 @@ class TunableOp {
       // for rotating buffer
       size_t offset = 0;
 
+      // Overall tuning time budget across ALL candidates. The per-candidate
+      // MAX_TUNING_DURATION_MS / MAX_TUNING_ITERATIONS only bound the final
+      // timed loop of each individual candidate; they cannot bound the total
+      // tuning time because every candidate still runs the (uncapped) support
+      // call and approximate profiling phases. When the user sets an overall
+      // budget we stop evaluating further candidates once it is exceeded so
+      // that tuning a very expensive op (e.g. a huge GEMM) terminates promptly
+      // instead of appearing to ignore the configured limits.
+      double max_tuning_total_duration_ms = ctx->GetMaxTuningTotalDurationMs();
+      auto tuning_start = std::chrono::steady_clock::now();
+
       for (size_t i = 0; i < op_names_.size(); i++) {
+        if (max_tuning_total_duration_ms > 0) {
+          double elapsed_ms = std::chrono::duration<double, std::milli>(
+              std::chrono::steady_clock::now() - tuning_start).count();
+          if (elapsed_ms > max_tuning_total_duration_ms) {
+            TUNABLE_LOG2("stopping tuning early: total tuning time ", elapsed_ms,
+                " ms exceeded PYTORCH_TUNABLEOP_MAX_TUNING_TOTAL_DURATION_MS=",
+                max_tuning_total_duration_ms, " after ", i, " of ",
+                op_names_.size(), " candidates");
+            break;
+          }
+        }
         auto* candidate = ops_[op_names_[i]].get(); // borrow pointer
 
         auto status = candidate->Call(reusable_params[0]);
