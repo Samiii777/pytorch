@@ -1,12 +1,27 @@
 #pragma once
 
+// The cuBLAS/cuSPARSE (hipBLAS/hipSPARSE under ROCm) development headers are
+// not always available when this ATen header is consumed -- for example when
+// JIT-compiling a C++/HIP extension via torch.utils.cpp_extension.load_inline
+// in a runtime-only environment that ships the torch wheel and the HIP runtime
+// headers but not the math-library dev headers. The types declared by these
+// headers are only referenced from the TORCH_CUDABLAS_CHECK /
+// TORCH_CUDASPARSE_CHECK / TORCH_CUSOLVER_CHECK macros and their helper
+// declarations, all of which are guarded below, so the includes are not needed
+// merely to parse this header. Guard them with __has_include so such extensions
+// compile. On a normal CUDA toolkit / full ROCm SDK build the headers are always
+// present, so this is a no-op there.
+#if __has_include(<cublas_v2.h>)
 #include <cublas_v2.h>
+#endif
+#if __has_include(<cusparse.h>)
 #include <cusparse.h>
+#endif
 #include <c10/macros/Export.h>
 
 #if !defined(USE_ROCM)
 #include <cusolver_common.h>
-#else
+#elif __has_include(<hipsolver/hipsolver.h>)
 #include <hipsolver/hipsolver.h>
 #endif
 
@@ -56,7 +71,9 @@ class CuDNNError : public c10::Error {
   } while (0)
 
 namespace at::cuda::blas {
+#if __has_include(<cublas_v2.h>)
 C10_EXPORT const char* _cublasGetErrorEnum(cublasStatus_t error);
+#endif
 } // namespace at::cuda::blas
 
 #define TORCH_CUDABLAS_CHECK(EXPR)                              \
@@ -68,7 +85,9 @@ C10_EXPORT const char* _cublasGetErrorEnum(cublasStatus_t error);
                 " when calling `" #EXPR "`");                   \
   } while (0)
 
+#if __has_include(<cusparse.h>)
 const char *cusparseGetErrorString(cusparseStatus_t status);
+#endif
 
 #define TORCH_CUDASPARSE_CHECK(EXPR)                            \
   do {                                                          \
@@ -141,7 +160,9 @@ constexpr const char* _cusolver_backend_suggestion =            \
 
 #else // defined(USE_ROCM)
 
+#if __has_include(<hipsolver/hipsolver.h>)
 C10_EXPORT const char* hipsolverGetErrorMessage(hipsolverStatus_t status);
+#endif
 
 constexpr const char* _hipsolver_backend_suggestion =           \
   "If you keep seeing this error, you may use "                 \
