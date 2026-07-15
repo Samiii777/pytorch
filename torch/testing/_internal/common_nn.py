@@ -3522,7 +3522,15 @@ class ModuleTest(TestBase):
 
                 test_case.assertEqual(out, output)
                 test_case.assertEqual(grad, d_input, atol=1e-4, rtol=0)
-                test_case.assertEqual(test_case._get_parameters(module)[1], d_param)
+                # The parameter gradient (e.g. nn.Embedding weight grad) is
+                # accumulated over (possibly duplicate) indices with atomics whose
+                # ordering differs between contiguous and non-contiguous input
+                # layouts. On some backends (e.g. ROCm) this fp32 accumulation-order
+                # difference slightly exceeds the default tolerance, so use the same
+                # relaxed tolerance as the input-gradient comparison above.
+                test_case.assertEqual(
+                    test_case._get_parameters(module)[1], d_param, atol=1e-4, rtol=0
+                )
 
     def test_cuda(self, test_case):
         if not TEST_CUDA or not self.should_test_cuda:
