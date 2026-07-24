@@ -31,6 +31,11 @@
 
 namespace at::cuda::tunable {
 
+// Default upper bound (ms) on the per-candidate profiling phase when the
+// user has not set an explicit tuning duration. Caps how many iterations a
+// slow candidate runs so tuning cannot become an unbounded GPU compute burst.
+constexpr double TUNING_DEFAULT_MAX_DURATION_MS = 30000.0;
+
 template <typename ParamsT>
 class Callable {
   public:
@@ -418,6 +423,13 @@ class TunableOp {
         }
         else if (max_tuning_iter > 0) {
           tuning_iter = max_tuning_iter;
+        }
+        // Bound the default profiling budget for pathologically slow candidates.
+        // Without an explicit duration cap, a very large op would run all 100
+        // iterations back-to-back, producing a multi-minute continuous compute
+        // burst that can trip a GPU watchdog/ring timeout during tuning.
+        else if (approx_duration * tuning_iter > TUNING_DEFAULT_MAX_DURATION_MS) {
+          tuning_iter = static_cast<int>(TUNING_DEFAULT_MAX_DURATION_MS / approx_duration);
         }
         // tuning must run at least 1 iteration
         tuning_iter = std::max(1, tuning_iter);
