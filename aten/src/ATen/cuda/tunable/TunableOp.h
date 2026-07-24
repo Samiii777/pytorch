@@ -363,6 +363,18 @@ class TunableOp {
 
         // 2nd phase skip, more aggressive
         approx_num_iter = 10;
+        // Bound this back-to-back burst for pathologically slow candidates so a
+        // single ProfileStats call cannot queue a multi-second continuous compute
+        // burst that trips a GPU watchdog/ring timeout during tuning.
+        {
+          double cap_ms = ctx->GetMaxTuningDurationMs();
+          if (cap_ms <= 0) {
+            cap_ms = TUNING_DEFAULT_MAX_DURATION_MS;
+          }
+          if (approx_duration > 0 && approx_duration * approx_num_iter > cap_ms) {
+            approx_num_iter = std::max(1, static_cast<int>(cap_ms / approx_duration));
+          }
+        }
         s = ProfileStats(candidate, reusable_params, approx_num_iter, offset);
         approx_duration = s._mean;
         // bail if too slow
