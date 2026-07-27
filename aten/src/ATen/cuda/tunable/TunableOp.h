@@ -274,7 +274,9 @@ class TunableOp {
         }
 
         // collect a small profile
-        int approx_num_iter = 3;
+        // start with a single timed iteration: a pathologically slow candidate must
+        // not queue several uninterrupted iterations before we have a duration estimate
+        int approx_num_iter = 1;
         auto s = ProfileStats(candidate, reusable_params, approx_num_iter, offset);
         double approx_duration = s._mean;
         // bail if too slow
@@ -284,7 +286,16 @@ class TunableOp {
         }
 
         // 2nd phase skip, more aggressive
+        // bound iters by the tuning duration budget so a slow candidate does not
+        // queue an unbounded compute burst (long enough to trip a GPU ring watchdog)
         approx_num_iter = 10;
+        {
+          double max_tuning_duration = ctx->GetMaxTuningDurationMs();
+          if (max_tuning_duration > 0 && approx_duration > 0) {
+            int duration_iters = static_cast<int>(max_tuning_duration / approx_duration);
+            approx_num_iter = std::max(1, std::min(approx_num_iter, duration_iters));
+          }
+        }
         s = ProfileStats(candidate, reusable_params, approx_num_iter, offset);
         approx_duration = s._mean;
         // bail if too slow
