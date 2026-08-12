@@ -2,6 +2,7 @@
 
 import faulthandler
 import functools
+import hashlib
 import inspect
 import itertools
 import logging
@@ -574,6 +575,14 @@ def sm_is_or_higher_than(device: torch.device, major: int, minor: int) -> bool:
     return torch.cuda.get_device_capability(device) >= (major, minor)
 
 
+def _rendezvous_port(key: str) -> int:
+    # Map a per-test-instance key onto the dynamic/private port range so a
+    # test group is stable across its ranks while distinct groups/shards get
+    # distinct ports, avoiding the fixed-port EADDRINUSE (TheRock #24698).
+    digest = hashlib.sha1(key.encode("utf-8")).digest()
+    return 49152 + (int.from_bytes(digest[:4], "big") % 16384)
+
+
 @retry_on_connect_failures
 def create_tcp_store(
     addr="localhost",
@@ -917,6 +926,10 @@ class MultiProcessTestCase(TestCase):
         self = cls(test_name)
         self.rank = rank
         self.file_name = file_name
+        # Share one rendezvous port across all ranks of this test instance
+        # (keyed on the common file_name) so concurrent shards under
+        # --network=host do not collide on a fixed port (TheRock #24698).
+        os.environ.setdefault("MASTER_PORT", str(_rendezvous_port(file_name)))
         self.run_test(test_name, parent_pipe)
 
     def run_test(self, test_name: str, parent_pipe) -> None:
@@ -1601,7 +1614,7 @@ def _dynamo_dist_per_rank_init(
         backend = c10d.get_default_backend_for_device(device_type)
 
     os.environ["MASTER_ADDR"] = "localhost"
-    os.environ["MASTER_PORT"] = "6789"
+    os.environ.setdefault("MASTER_PORT", str(find_free_port()))
     if init_pg:
         if fake_pg:
             store = torch.testing._internal.distributed.fake_pg.FakeStore()
@@ -1641,7 +1654,7 @@ class DynamoDistributedSingleProcTestCase(torch._dynamo.test_case.TestCase):
                 os.environ,
                 {
                     "MASTER_ADDR": "localhost",
-                    "MASTER_PORT": "12355",
+                    "MASTER_PORT": os.environ.get("MASTER_PORT", str(find_free_port())),
                 },
             )
         )
@@ -1684,6 +1697,10 @@ class DynamoDistributedMultiProcTestCase(DistributedTestBase):
         self = cls(test_name)
         self.rank = rank
         self.file_name = file_name
+        # Share one rendezvous port across all ranks of this test instance
+        # (keyed on the common file_name) so concurrent shards under
+        # --network=host do not collide on a fixed port (TheRock #24698).
+        os.environ.setdefault("MASTER_PORT", str(_rendezvous_port(file_name)))
         self.run_test(test_name, parent_pipe)
 
 
