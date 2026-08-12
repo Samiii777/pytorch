@@ -60,7 +60,7 @@ if IS_ROCM and not IS_MEM_LEAK_CHECK:
             raise AssertionError("There must be at least 1 GPU")
         # Limiting to 8 GPUs(PROCS)
         NUM_PROCS = min(count, 8)
-    except subprocess.CalledProcessError:
+    except (subprocess.CalledProcessError, FileNotFoundError):
         # The safe default for ROCm GHA runners is to run tests serially.
         NUM_PROCS = 1
 
