@@ -865,7 +865,14 @@ std::tuple<Tensor, Tensor> native_multi_head_attention_cuda(
 #endif
 
   // shape: [B, num_head, T, T]
-  auto qkt = bmm_nt(q, k);
+  // Accumulate QK^T and the softmax in fp32 for reduced precision inputs so a
+  // large-magnitude product does not overflow the narrow dtype (mirrors
+  // _scaled_dot_product_attention_math). Cast back before reusing q's storage.
+  const auto qkv_dtype = q.scalar_type();
+  const bool upcast_qkt = !at::globalContext().allowFP16BF16ReductionMathSDP() &&
+      (qkv_dtype == at::kHalf || qkv_dtype == at::kBFloat16);
+  auto qkt = upcast_qkt ? bmm_nt(q.to(at::kFloat), k.to(at::kFloat))
+                        : bmm_nt(q, k);
   // q & k are dead but cannot be freed because they were packed with v
 #ifndef NDEBUG
   debug_assert_shape(__LINE__, qkt, {B, num_head, T, T});
@@ -878,6 +885,9 @@ std::tuple<Tensor, Tensor> native_multi_head_attention_cuda(
   // TODO: long-term, have a kernel that works with
   // NestedTensor directly if there is no mask passed
   qkt = masked_softmax(qkt, mask, query, mask_type);
+  if (upcast_qkt) {
+    qkt = qkt.to(qkv_dtype);
+  }
 #ifdef DEBUG_PRINT_EACH_STEP
   std::cerr << "qkt after softmax: " << qkt << std::endl;
 #endif
