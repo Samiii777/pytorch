@@ -18,6 +18,7 @@ from torch.testing._internal.common_utils import (
     instantiate_parametrized_tests,
     MI200_ARCH,
     MI300_ARCH,
+    NAVI4_ARCH,
     NAVI_ARCH,
     parametrize,
     run_tests,
@@ -313,6 +314,19 @@ class TestInlineAsmElementwise(TestCase):
         ):
             self.skipTest("Requires gfx950+")
 
+        # These cases hardcode 32-bit AMDGCN asm for 16-bit "=v" operands. On
+        # gfx120x Triton keeps LLVM real-true16 enabled, so the operands land in
+        # VGPR_16 halves (v0.l/v0.h) that v_add_f32/v_bfe_u32 cannot address.
+        # https://github.com/ROCm/TheRock/issues/29200
+        if (
+            torch.version.hip
+            and tc.name in ("add_fp16_native", "truncate_to_uint16")
+            and evaluate_gfx_arch_within([*NAVI4_ARCH])
+        ):
+            self.skipTest(
+                "16-bit inline asm operands unsupported under true16 on gfx120x"
+            )
+
         inputs = tc.input_gen_fn()
 
         def fn(*args):
@@ -370,6 +384,19 @@ class TestInlineAsmElementwise(TestCase):
             )
         ):
             self.skipTest("Requires gfx950+")
+
+        # These cases hardcode 32-bit AMDGCN asm for 16-bit "=v" operands. On
+        # gfx120x Triton keeps LLVM real-true16 enabled, so the operands land in
+        # VGPR_16 halves (v0.l/v0.h) that v_add_f32/v_bfe_u32 cannot address.
+        # https://github.com/ROCm/TheRock/issues/29200
+        if (
+            torch.version.hip
+            and tc.name in ("add_fp16_native", "truncate_to_uint16")
+            and evaluate_gfx_arch_within([*NAVI4_ARCH])
+        ):
+            self.skipTest(
+                "16-bit inline asm operands unsupported under true16 on gfx120x"
+            )
 
         inputs = tc.input_gen_fn()
 
