@@ -5709,6 +5709,42 @@ class TestTorchDeviceType(TestCase):
         self.assertEqual(growth_tracker, 0)
         self.assertEqual(scale, 2.0)
 
+    @onlyNativeDeviceTypes
+    @dtypes(torch.float)
+    def test_grad_scaling_replicator_to_cpu(self, device, dtype):
+        # A device to pageable-host copy must be synchronized before the result is
+        # read, otherwise ShardedGradScaler reads a stale found_inf/inv_scale when
+        # FSDP offloads gradients to CPU.
+        from torch.amp.grad_scaler import _MultiDeviceReplicator
+
+        device = torch.device(device)
+        cpu = torch.device("cpu")
+
+        for i in range(10):
+            expected = float(i + 1)
+            if device.type != "cpu":
+                # Keep the stream busy so an unsynchronized copy cannot have landed.
+                busy = torch.randn((1024, 1024), dtype=dtype, device=device)
+                for _ in range(8):
+                    busy = torch.mm(busy, busy.t())
+                    busy = busy / (busy.norm() + 1)
+                master = busy.sum() * 0 + expected
+                master = master.reshape(1)
+            else:
+                master = torch.full((1,), expected, dtype=dtype, device=device)
+
+            replicator = _MultiDeviceReplicator(master)
+            self.assertEqual(replicator.get(cpu).item(), expected)
+            self.assertEqual(replicator.get(device).item(), expected)
+            # Copies stay cached per device.
+            self.assertIs(replicator.get(cpu), replicator.get(cpu))
+
+        # get() hands out a copy, never the master itself.
+        master = torch.full((1,), 1.0, dtype=dtype, device=device)
+        replicator = _MultiDeviceReplicator(master)
+        replicator.get(device).fill_(2.0)
+        self.assertEqual(master.item(), 1.0)
+
     @skipIfTorchDynamo("Failed running call_function for sparse_coo_tensor. See https://github.com/pytorch/pytorch/issues/118856")
     @onlyNativeDeviceTypes
     @dtypes(torch.float)
