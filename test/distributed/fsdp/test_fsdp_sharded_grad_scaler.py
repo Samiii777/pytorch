@@ -8,6 +8,7 @@ import unittest
 
 import torch
 from torch import distributed as dist
+from torch.amp.grad_scaler import _MultiDeviceReplicator
 from torch.cuda.amp.common import amp_definitely_not_available
 from torch.distributed.fsdp import CPUOffload, MixedPrecision
 from torch.distributed.fsdp.fully_sharded_data_parallel import (
@@ -160,6 +161,18 @@ class TestShardGradScaler(TestCase):
         scaler.scale(loss)
         ret_val = scaler.step(opt)
         self.assertTrue(ret_val is None)
+
+    @unittest.skipIf(not torch.accelerator.is_available(), "no accelerator found")
+    def test_replicated_scale_to_cpu_is_ordered(self):
+        # With cpu_offload the replica is consumed by CPU-dispatched ops, which do
+        # not wait on the producing stream, so the copy must not be async.
+        busy = torch.randn(2048, 2048, device=device_type)
+        for i in range(20):
+            for _ in range(4):
+                busy = busy @ busy * 0.0001
+            master = torch.full((1,), float(i + 1), device=device_type)
+            replica = _MultiDeviceReplicator(master).get(torch.device("cpu"))
+            self.assertEqual(replica.item(), float(i + 1))
 
 
 class TestShardedGradScalerParityWithDDP(FSDPTestContinuous):

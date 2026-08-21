@@ -30,7 +30,13 @@ class _MultiDeviceReplicator:
     def get(self, device: torch.device) -> torch.Tensor:
         retval = self._per_device_tensors.get(device, None)
         if retval is None:
-            retval = self.master.to(device=device, non_blocking=True, copy=True)
+            # A non-blocking copy to pageable host memory is not ordered against
+            # the stream producing the master tensor, so consumers that dispatch
+            # on CPU (e.g. FSDP with cpu_offload) may read a stale value.
+            non_blocking = not (
+                device.type == "cpu" and self.master.device.type != "cpu"
+            )
+            retval = self.master.to(device=device, non_blocking=non_blocking, copy=True)
             self._per_device_tensors[device] = retval
         return retval
 
