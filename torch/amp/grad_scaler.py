@@ -30,7 +30,12 @@ class _MultiDeviceReplicator:
     def get(self, device: torch.device) -> torch.Tensor:
         retval = self._per_device_tensors.get(device, None)
         if retval is None:
-            retval = self.master.to(device=device, non_blocking=True, copy=True)
+            # A non-blocking copy into host memory can still be in flight while the
+            # caller mutates the result on the CPU, letting the copy clobber it.
+            non_blocking = torch.device(device).type != "cpu"
+            retval = self.master.to(
+                device=device, non_blocking=non_blocking, copy=True
+            )
             self._per_device_tensors[device] = retval
         return retval
 

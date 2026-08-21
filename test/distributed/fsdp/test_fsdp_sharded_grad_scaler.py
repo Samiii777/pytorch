@@ -161,6 +161,29 @@ class TestShardGradScaler(TestCase):
         ret_val = scaler.step(opt)
         self.assertTrue(ret_val is None)
 
+    @unittest.skipIf(not torch.accelerator.is_available(), "no accelerator found")
+    def test_found_inf_on_cpu_grads_with_device_scale(self):
+        # The found_inf master lives on the accelerator while CPU-offloaded grads are
+        # checked on the host, so the host copy must not be overwritten afterwards.
+        pg = DummyProcessGroup(0, 1)
+        scaler = ShardedGradScaler(
+            device=device_type, init_scale=2.0, process_group=pg, enabled=True
+        )
+        inv_scale = torch.full((1,), 0.5, dtype=torch.float, device=device_type)
+
+        for _ in range(10):
+            busy = torch.randn(2048, 2048, device=device_type)
+            for _ in range(4):
+                busy = busy @ busy.clamp(-1, 1)
+
+            t = torch.full((256,), float("inf"), dtype=torch.float32, device="cpu")
+            t.grad = t.clone()
+            opt = torch.optim.SGD([t], lr=1.0)
+            found_inf = torch.full((1,), 0, dtype=torch.float32, device=device_type)
+            found_inf = scaler._unscale_grads_(opt, inv_scale, found_inf)[t.device]
+            torch.accelerator.synchronize()
+            self.assertEqual(found_inf, 1.0)
+
 
 class TestShardedGradScalerParityWithDDP(FSDPTestContinuous):
     def _get_init_modes_for_test(self, cpu_offload):
