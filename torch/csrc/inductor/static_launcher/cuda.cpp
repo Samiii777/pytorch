@@ -8,7 +8,10 @@
 
 #include <torch/csrc/utils/python_numbers.h>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <optional>
+#include <string>
 
 #if defined(USE_ROCM)
 #include <hip/hip_runtime_api.h>
@@ -101,6 +104,18 @@ CUdeviceptr getPointer(PyObject* obj) {
 
 #define SHARED_MEM_STATIC_MAX 49152 // 48 KB
 
+#if defined(USE_ROCM)
+std::string readCodeObject(const std::string& filePath) {
+  std::ifstream file(filePath, std::ios::binary);
+  TORCH_CHECK(file, "Failed to open code object file: ", filePath);
+  std::string image(
+      (std::istreambuf_iterator<char>(file)),
+      std::istreambuf_iterator<char>());
+  TORCH_CHECK(!image.empty(), "Code object file is empty: ", filePath);
+  return image;
+}
+#endif
+
 CUfunction loadKernel(
     std::string filePath,
     const std::string& funcName,
@@ -116,7 +131,12 @@ CUfunction loadKernel(
   CUfunction func = nullptr;
 
 #if defined(USE_ROCM)
-  AT_CUDA_DRIVER_CHECK(hipModuleLoad(&mod, filePath.c_str()));
+  // hipModuleLoad() keeps the code object file mapped for the lifetime of the
+  // module, and these modules are never unloaded. Loading the image from memory
+  // avoids retaining a file descriptor per kernel, which otherwise exhausts
+  // RLIMIT_NOFILE in processes that compile many kernels.
+  const std::string image = readCodeObject(filePath);
+  AT_CUDA_DRIVER_CHECK(hipModuleLoadData(&mod, image.data()));
   AT_CUDA_DRIVER_CHECK(hipModuleGetFunction(&func, mod, funcName.c_str()));
   int shared_optin = 0;
   AT_CUDA_DRIVER_CHECK(hipDeviceGetAttribute(
