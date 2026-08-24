@@ -1736,7 +1736,11 @@ def _dynamo_dist_per_rank_init(
         backend = c10d.get_default_backend_for_device(device_type)
 
     os.environ["MASTER_ADDR"] = "localhost"
-    os.environ["MASTER_PORT"] = "6789"
+    # A fixed port collides with any other test process sharing this network
+    # namespace (e.g. sharded runs in --network=host containers). The spawning
+    # test case publishes a free port that every rank inherits; only allocate one
+    # when this fixture is used outside of that setup.
+    os.environ.setdefault("MASTER_PORT", str(find_free_port()))
     if init_pg:
         if fake_pg:
             store = torch.testing._internal.distributed.fake_pg.FakeStore()
@@ -1776,7 +1780,7 @@ class DynamoDistributedSingleProcTestCase(torch._dynamo.test_case.TestCase):
                 os.environ,
                 {
                     "MASTER_ADDR": "localhost",
-                    "MASTER_PORT": "12355",
+                    "MASTER_PORT": str(find_free_port()),
                 },
             )
         )
@@ -1808,6 +1812,13 @@ class DynamoDistributedMultiProcTestCase(DistributedTestBase):
     @property
     def world_size(self) -> int:
         return torch.accelerator.device_count()
+
+    def setUp(self) -> None:
+        # Allocate the rendezvous port before the ranks are spawned so that they
+        # all inherit the same one, and so that concurrent test processes never
+        # contend for a fixed port.
+        os.environ["MASTER_PORT"] = str(find_free_port())
+        super().setUp()
 
     @classmethod
     def _run(
