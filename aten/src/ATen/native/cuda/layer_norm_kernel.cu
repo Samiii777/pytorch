@@ -847,7 +847,7 @@ __launch_bounds__(block_dim_x * block_dim_y)
       }
       // Reduce is done. Now write it out to global memory.
       int64_t out_index = ((int64_t)blockIdx.x) * block_dim_x + i;
-      if (threadIdx.x == 0 && (aligned_grid || out_index < N)) {
+      if (lane_id == 0 && (aligned_grid || out_index < N)) {
         if (dg) {
           dg[out_index] = reg_dg;
         }
