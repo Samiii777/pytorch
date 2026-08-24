@@ -4,6 +4,7 @@
 #include <ATen/cuda/CUDABlas.h>
 #include <ATen/cuda/CUDAContextLight.h>
 #include <ATen/cuda/Exceptions.h>
+#include <ATen/detail/CUDAHooksInterface.h>
 #include <c10/core/ScalarType.h>
 #include <c10/util/complex.h>
 
@@ -291,6 +292,19 @@ inline uint32_t getAlignment(uintptr_t address) {
 }
 #endif
 
+// hipBLASLt only implements the xf32 (CUBLAS_COMPUTE_32F_FAST_TF32) compute
+// type on CDNA3 and newer; requesting it elsewhere makes hipblasLtMatmul fail
+// with HIPBLAS_STATUS_NOT_SUPPORTED and fall back to hipBLAS at runtime.
+inline bool hipblasLtSupportsXF32() {
+#ifdef USE_ROCM
+  static const bool supported =
+      at::detail::getCUDAHooks().isGPUArch({"gfx94", "gfx95"});
+  return supported;
+#else
+  return true;
+#endif
+}
+
 template <typename T, typename C_Dtype = T>
 struct CublasLtTypeInfo {
   cudaDataType_t ab_type = CUDA_R_32F;
@@ -310,7 +324,8 @@ CublasLtTypeInfo<T, C_Dtype> getCublasLtTypeInfo() {
   } else if constexpr (std::is_same_v<T, float>) {
     if (at::globalContext().float32Precision(
             at::Float32Backend::CUDA,
-            at::Float32Op::MATMUL) == at::Float32Precision::TF32) {
+            at::Float32Op::MATMUL) == at::Float32Precision::TF32 &&
+        hipblasLtSupportsXF32()) {
       info.compute_type = CUBLAS_COMPUTE_32F_FAST_TF32;
     }
   } else if constexpr (std::is_same_v<T, c10::complex<double>>) {
