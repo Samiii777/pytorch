@@ -164,16 +164,24 @@ TEST_CASES = [
     ),
     # Truncate u32 -> u16 (compile-only).
     # PTX: uses "h" (16-bit) output / "r" (32-bit) input constraints.
-    # AMDGCN: VGPRs are always 32-bit (no "h" equivalent), so we use "v"
-    # and extract the lower 16 bits via v_bfe_u32.
+    # AMDGCN: "v" has no fixed width -- the register class follows the operand
+    # type, so a 16-bit result is allocated to VGPR_16 (printed v0.l) on targets
+    # with real-true16 enabled, which v_bfe_u32 cannot encode.  pack=2 makes
+    # Triton return both u16 lanes in one 32-bit register, so $0 stays a full
+    # VGPR regardless of true16; the asm assembles the two lanes itself.
     AsmTestCase(
         "truncate_to_uint16",
         lambda: (torch.randint(0, 256, (100,), device="cuda", dtype=torch.int32),),
-        "v_bfe_u32 $0, $1, 0, 16" if torch.version.hip else "cvt.u16.u32 $0, $1;",
-        "=v, v" if torch.version.hip else "=h,r",
+        (
+            "v_bfe_u32 $0, $1, 0, 16\nv_lshl_or_b32 $0, $2, 16, $0"
+            if torch.version.hip
+            else "cvt.u16.u32 $0, $1;"
+        ),
+        "=v,v,v" if torch.version.hip else "=h,r",
         torch.uint16,
         lambda x: x.to(torch.uint16),
         compile_only=True,
+        pack=2 if torch.version.hip else 1,
     ),
     # Broadcasting
     AsmTestCase(
@@ -198,8 +206,11 @@ TEST_CASES = [
     ),
     # fp16/bf16 native asm (compile-only: inductor computes in fp32, needs downcast)
     # ROCm: Inductor feeds f32 values (upcasted for computation).  AMDGCN has no
-    # "h" constraint for 16-bit regs, so we add in f32 and convert to the target
-    # format.  PTX "h" constraints tell Triton to downcast before the asm.
+    # "h" constraint; "v" takes its register class from the operand type, so the
+    # f16 result lands in VGPR_16 (printed v0.l) when real-true16 is enabled.
+    # v_cvt_f16_f32 has a 16-bit destination and accepts that, but v_add_f32 does
+    # not, so the f32 sum goes to a tied 32-bit scratch operand instead of
+    # aliasing $0.  PTX "h" constraints tell Triton to downcast before the asm.
     AsmTestCase(
         "add_fp16_native",
         lambda: (
@@ -207,11 +218,11 @@ TEST_CASES = [
             torch.randn(100, device="cuda", dtype=torch.float16),
         ),
         (
-            "v_add_f32 $0, $1, $2\nv_cvt_f16_f32 $0, $0"
+            "v_add_f32 $1, $1, $2\nv_cvt_f16_f32 $0, $1"
             if torch.version.hip
             else "add.f16 $0, $1, $2;"
         ),
-        "=v,v,v" if torch.version.hip else "=h,h,h",
+        "=v,+v,v" if torch.version.hip else "=h,h,h",
         torch.float16,
         lambda x, y: x + y,
         compile_only=True,
