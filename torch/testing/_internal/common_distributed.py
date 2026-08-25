@@ -1736,7 +1736,9 @@ def _dynamo_dist_per_rank_init(
         backend = c10d.get_default_backend_for_device(device_type)
 
     os.environ["MASTER_ADDR"] = "localhost"
-    os.environ["MASTER_PORT"] = "6789"
+    # A fixed port collides when test processes share a network namespace. Honor
+    # an inherited port so spawned ranks of one test still rendezvous together.
+    os.environ.setdefault("MASTER_PORT", str(find_free_port()))
     if init_pg:
         if fake_pg:
             store = torch.testing._internal.distributed.fake_pg.FakeStore()
@@ -1776,7 +1778,7 @@ class DynamoDistributedSingleProcTestCase(torch._dynamo.test_case.TestCase):
                 os.environ,
                 {
                     "MASTER_ADDR": "localhost",
-                    "MASTER_PORT": "12355",
+                    "MASTER_PORT": str(find_free_port()),
                 },
             )
         )
@@ -1808,6 +1810,12 @@ class DynamoDistributedMultiProcTestCase(DistributedTestBase):
     @property
     def world_size(self) -> int:
         return torch.accelerator.device_count()
+
+    def setUp(self):
+        # Chosen before super().setUp() spawns the ranks, so they all inherit the
+        # same port while distinct test instances get distinct ports.
+        os.environ["MASTER_PORT"] = str(find_free_port())
+        super().setUp()
 
     @classmethod
     def _run(
